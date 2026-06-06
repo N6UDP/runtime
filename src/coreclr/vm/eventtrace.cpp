@@ -26,6 +26,7 @@
 #include "eventtrace.h"
 #include "winbase.h"
 #include "contract.h"
+#include "../dtrace/dotnet_probes.h"
 #include "ex.h"
 #include "dbginterface.h"
 #include "finalizerthread.h"
@@ -494,6 +495,7 @@ VOID ETW::GCLog::FireGcStart(ETW_GC_INFO * pGcInfo)
 
         FireEtwGCStart_V2(pGcInfo->GCStart.Count, pGcInfo->GCStart.Depth, pGcInfo->GCStart.Reason, pGcInfo->GCStart.Type, GetClrInstanceId(), l64ClientSequenceNumberToLog);
     }
+
 }
 
 
@@ -590,6 +592,8 @@ VOID ETW::ThreadLog::FireThreadCreated(Thread * pThread)
         pThread->GetThreadId(),
         pThread->GetOSThreadId(),
         GetClrInstanceId());
+    DOTNET_PROBE_THREAD_START(pThread->GetThreadId(), pThread->GetOSThreadId(),
+        (char*)NULL, (uint64_t)0, (uint64_t)(pThread->IsThreadPoolThread() ? 1 : 0));
 }
 
 VOID ETW::ThreadLog::FireThreadDC(Thread * pThread)
@@ -1208,6 +1212,26 @@ void ETW::TypeSystemLog::TypeLoadEnd(UINT32 typeLoad, TypeHandle th, UINT16 load
                 );
         } EX_CATCH{ } EX_END_CATCH
     }
+
+#ifdef ENABLE_DTRACE
+    if (DOTNET_CLASS_LOAD_ENABLED() && !th.IsNull())
+    {
+        EX_TRY
+        {
+            MethodTable *pMT = th.GetMethodTable();
+            if (pMT != NULL) {
+                LPCUTF8 pszNamespace = NULL;
+                LPCUTF8 pszClassName = pMT->GetFullyQualifiedNameInfo(&pszNamespace);
+                uint64_t clsLen = pszClassName ? (uint64_t)strlen(pszClassName) : 0;
+                uint64_t nsLen = pszNamespace ? (uint64_t)strlen(pszNamespace) : 0;
+                Assembly *pAsm = th.GetAssembly();
+                DOTNET_CLASS_LOAD((char*)pszClassName, clsLen, (char*)pszNamespace, nsLen,
+                    (uint64_t)th.AsPtr(), (uint64_t)(ULONGLONG)pAsm);
+            }
+        } EX_CATCH { } EX_END_CATCH
+    }
+
+#endif
 }
 
 //---------------------------------------------------------------------------------------
@@ -2794,7 +2818,11 @@ VOID ETW::ExceptionLog::ExceptionThrown(CrawlFrame  *pCf, BOOL bIsReThrownExcept
     {
         return;
     }
-    if(!ETW_EVENT_ENABLED(MICROSOFT_WINDOWS_DOTNETRUNTIME_PROVIDER_DOTNET_Context, ExceptionThrown_V1))
+    if(!ETW_EVENT_ENABLED(MICROSOFT_WINDOWS_DOTNETRUNTIME_PROVIDER_DOTNET_Context, ExceptionThrown_V1)
+#ifdef ENABLE_DTRACE
+        && !DOTNET_EXCEPTION_THROW_ENABLED()
+#endif
+    )
     {
         return;
     }
@@ -2877,6 +2905,15 @@ VOID ETW::ExceptionLog::ExceptionThrown(CrawlFrame  *pCf, BOOL bIsReThrownExcept
                                   exceptionHRESULT,
                                   exceptionFlags,
                                   GetClrInstanceId());
+#ifdef ENABLE_DTRACE
+        if (DOTNET_EXCEPTION_THROW_ENABLED()) {
+            char utf8_type[256], utf8_msg[256] = {0};
+            int tlen = WideCharToMultiByte(CP_UTF8, 0, exceptionTypeName, -1, utf8_type, 256, NULL, NULL); if (tlen > 0) tlen--;
+            int mlen = 0;
+            if (exceptionMessage) { mlen = WideCharToMultiByte(CP_UTF8, 0, exceptionMessage, -1, utf8_msg, 256, NULL, NULL); if (mlen > 0) mlen--; }
+            DOTNET_EXCEPTION_THROW(utf8_type, (uint64_t)tlen, utf8_msg, (uint64_t)mlen, GetCurrentThreadId());
+        }
+#endif
         GCPROTECT_END();
     } EX_CATCH { } EX_END_CATCH
 }
@@ -3540,7 +3577,11 @@ VOID ETW::MethodLog::MethodJitted(MethodDesc *pMethodDesc, SString *namespaceOrC
     {
         if(ETW_TRACING_CATEGORY_ENABLED(MICROSOFT_WINDOWS_DOTNETRUNTIME_PROVIDER_DOTNET_Context,
                                         TRACE_LEVEL_INFORMATION,
-                                        CLR_JIT_KEYWORD))
+                                        CLR_JIT_KEYWORD)
+#ifdef ENABLE_DTRACE
+            || DOTNET_METHOD_COMPILE_END_ENABLED()
+#endif
+        )
         {
             ETW::MethodLog::SendMethodEvent(pMethodDesc, ETW::EnumerationLog::EnumerationStructs::JitMethodLoad, TRUE, namespaceOrClassName, methodName, methodSignature, pNativeCodeStartAddress, pConfig);
         }
@@ -3579,7 +3620,11 @@ VOID ETW::MethodLog::MethodJitting(MethodDesc *pMethodDesc, COR_ILMETHOD_DECODER
     {
         if(ETW_TRACING_CATEGORY_ENABLED(MICROSOFT_WINDOWS_DOTNETRUNTIME_PROVIDER_DOTNET_Context,
                                         TRACE_LEVEL_VERBOSE,
-                                        CLR_JIT_KEYWORD))
+                                        CLR_JIT_KEYWORD)
+#ifdef ENABLE_DTRACE
+            || DOTNET_METHOD_COMPILE_BEGIN_ENABLED()
+#endif
+        )
         {
             pMethodDesc->GetMethodInfo(*namespaceOrClassName, *methodName, *methodSignature);
             ETW::MethodLog::SendMethodJitStartEvent(pMethodDesc, methodDecoder, namespaceOrClassName, methodName, methodSignature);
@@ -3717,6 +3762,26 @@ VOID ETW::LoaderLog::ModuleLoad(Module *pModule, LONG liReportedSharedModule)
             }
         }
     } EX_CATCH { } EX_END_CATCH
+
+#ifdef ENABLE_DTRACE
+    if (liReportedSharedModule == 0 && DOTNET_ASSEMBLY_LOAD_ENABLED())
+    {
+        EX_TRY
+        {
+            Assembly *pAsm = pModule->GetAssembly();
+            LPCUTF8 simpleName = pAsm->GetPEAssembly()->GetSimpleName();
+            uint64_t nameLen = simpleName ? (uint64_t)strlen(simpleName) : 0;
+            const SString &pathStr = pAsm->GetPEAssembly()->GetPath();
+            char utf8_path[256] = {0};
+            int pathLen = 0;
+            if (!pathStr.IsEmpty()) {
+                pathLen = WideCharToMultiByte(CP_UTF8, 0, pathStr.GetUnicode(), -1, utf8_path, 256, NULL, NULL);
+                if (pathLen > 0) pathLen--;
+            }
+            DOTNET_ASSEMBLY_LOAD((char*)simpleName, nameLen, utf8_path, (uint64_t)pathLen, (uint64_t)(ULONGLONG)pAsm);
+        } EX_CATCH { } EX_END_CATCH
+    }
+#endif
 }
 
 /****************************************************************************/
@@ -4403,6 +4468,16 @@ VOID ETW::MethodLog::SendMethodJitStartEvent(
                                        szDtraceOutput2,
                                        szDtraceOutput3,
                                        GetClrInstanceId());
+#ifdef ENABLE_DTRACE
+        if (DOTNET_METHOD_COMPILE_BEGIN_ENABLED()) {
+            char utf8_cls[256], utf8_meth[256], utf8_sig[256];
+            int clen = WideCharToMultiByte(CP_UTF8, 0, szDtraceOutput1, -1, utf8_cls, 256, NULL, NULL); if (clen > 0) clen--;
+            int mlen = WideCharToMultiByte(CP_UTF8, 0, szDtraceOutput2, -1, utf8_meth, 256, NULL, NULL); if (mlen > 0) mlen--;
+            int slen = WideCharToMultiByte(CP_UTF8, 0, szDtraceOutput3, -1, utf8_sig, 256, NULL, NULL); if (slen > 0) slen--;
+            DOTNET_METHOD_COMPILE_BEGIN(utf8_cls, (uint64_t)clen, utf8_meth, (uint64_t)mlen,
+                utf8_sig, (uint64_t)slen, ullMethodIdentifier);
+        }
+#endif
     }
 }
 
@@ -4594,6 +4669,17 @@ VOID ETW::MethodLog::SendMethodEvent(MethodDesc *pMethodDesc, DWORD dwEventOptio
                 GetClrInstanceId(),
                 nativeCodeId);
         }
+#ifdef ENABLE_DTRACE
+        if (DOTNET_METHOD_COMPILE_END_ENABLED()) {
+            char utf8_cls[256] = {0}, utf8_meth[256] = {0}, utf8_sig[256] = {0};
+            int clen = 0, mlen = 0, slen = 0;
+            if (szDtraceOutput1) { clen = WideCharToMultiByte(CP_UTF8, 0, szDtraceOutput1, -1, utf8_cls, 256, NULL, NULL); if (clen > 0) clen--; }
+            if (szDtraceOutput2) { mlen = WideCharToMultiByte(CP_UTF8, 0, szDtraceOutput2, -1, utf8_meth, 256, NULL, NULL); if (mlen > 0) mlen--; }
+            if (szDtraceOutput3) { slen = WideCharToMultiByte(CP_UTF8, 0, szDtraceOutput3, -1, utf8_sig, 256, NULL, NULL); if (slen > 0) slen--; }
+            DOTNET_METHOD_COMPILE_END(utf8_cls, (uint64_t)clen, utf8_meth, (uint64_t)mlen,
+                utf8_sig, (uint64_t)slen, ullMethodIdentifier, 1, (uint64_t)ulMethodSize);
+        }
+#endif
     }
     else if((dwEventOptions & ETW::EnumerationLog::EnumerationStructs::JitMethodUnload) ||
         (dwEventOptions & ETW::EnumerationLog::EnumerationStructs::NgenMethodUnload))

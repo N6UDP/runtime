@@ -46,6 +46,7 @@
 #include "proftoeeinterfaceimpl.h"
 #include "virtualcallstub.h"
 #include "stringarraylist.h"
+#include "../dtrace/dotnet_probes.h"
 
 
 NameHandle::NameHandle(ModuleBase* pModule, mdToken token) :
@@ -3053,6 +3054,26 @@ TypeHandle ClassLoader::LoadTypeHandleForTypeKey(const TypeKey *pTypeKey,
     if (ETW_EVENT_ENABLED(MICROSOFT_WINDOWS_DOTNETRUNTIME_PROVIDER_DOTNET_Context, TypeLoadStop))
     {
         ETW::TypeSystemLog::TypeLoadEnd(typeLoad, typeHnd, (UINT16)targetLevel);
+    }
+#endif
+
+#ifdef ENABLE_DTRACE
+    // Fire class_load probe unconditionally (TypeLoadEnd above is ETW-gated)
+    if (DOTNET_CLASS_LOAD_ENABLED() && !typeHnd.IsNull())
+    {
+        EX_TRY
+        {
+            MethodTable *pMT = typeHnd.GetMethodTable();
+            if (pMT != NULL) {
+                LPCUTF8 pszNamespace = NULL;
+                LPCUTF8 pszClassName = pMT->GetFullyQualifiedNameInfo(&pszNamespace);
+                uint64_t clsLen = pszClassName ? (uint64_t)strlen(pszClassName) : 0;
+                uint64_t nsLen = pszNamespace ? (uint64_t)strlen(pszNamespace) : 0;
+                Assembly *pAsm = typeHnd.GetAssembly();
+                DOTNET_CLASS_LOAD((char*)pszClassName, clsLen, (char*)pszNamespace, nsLen,
+                    (uint64_t)typeHnd.AsPtr(), (uint64_t)(ULONGLONG)pAsm);
+            }
+        } EX_CATCH { } EX_END_CATCH
     }
 #endif
 

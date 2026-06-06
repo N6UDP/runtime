@@ -38,6 +38,7 @@
 #include "fieldmarshaler.h"
 #include "sigbuilder.h"
 #include "inlinetracking.h"
+#include "../dtrace/dotnet_probes.h"
 #include "threads.h"
 #include "nativeimage.h"
 
@@ -342,6 +343,27 @@ void Module::NotifyEtwLoadFinished(HRESULT hr)
         BOOL fSharedModule = !SetTransientFlagInterlocked(IS_ETW_NOTIFIED);
         ETW::LoaderLog::ModuleLoad(this, fSharedModule);
     }
+
+#ifdef ENABLE_DTRACE
+    // Fire assembly_load probe unconditionally (ModuleLoad above is ETW-gated)
+    if (SUCCEEDED(hr))
+    {
+        EX_TRY
+        {
+            Assembly *pAsm = GetAssembly();
+            LPCUTF8 simpleName = pAsm->GetPEAssembly()->GetSimpleName();
+            uint64_t nameLen = simpleName ? (uint64_t)strlen(simpleName) : 0;
+            const SString &pathStr = pAsm->GetPEAssembly()->GetPath();
+            char utf8_path[256] = {0};
+            int pathLen = 0;
+            if (!pathStr.IsEmpty()) {
+                pathLen = WideCharToMultiByte(CP_UTF8, 0, pathStr.GetUnicode(), -1, utf8_path, 256, NULL, NULL);
+                if (pathLen > 0) pathLen--;
+            }
+            DOTNET_ASSEMBLY_LOAD((char*)simpleName, nameLen, utf8_path, (uint64_t)pathLen, (uint64_t)(ULONGLONG)pAsm);
+        } EX_CATCH { } EX_END_CATCH
+    }
+#endif
 }
 
 // Module initialization occurs in two phases: the constructor phase and the Initialize phase.

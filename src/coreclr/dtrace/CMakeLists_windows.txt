@@ -1,0 +1,106 @@
+# CMakeLists_windows.txt — Windows DTrace/USDT probe build integration for CoreCLR
+#
+# This file contains the Windows-specific CMake additions that must be merged
+# into the existing CMakeLists.txt (or included from it) when building CoreCLR
+# on Windows with DTrace support.
+#
+# On Windows, the probe mechanism differs from Linux:
+#   - Linux: sys/sdt.h provides DTRACE_PROBEn() NOP-sled macros
+#   - Windows: Stub functions are exported from coreclr.dll; DTrace's pid
+#     provider intercepts them at runtime via breakpoints on entry
+#
+# Prerequisites:
+#   - Windows DTrace 1.13.1+ installed (C:\Program Files\DTrace\dtrace.exe)
+#   - bcdedit /set dtrace on
+#   - Test signing enabled (bcdedit /set testsigning on)
+#
+# Integration points in dotnet/runtime's CMake tree:
+#   1. src/coreclr/CMakeLists.txt — detection and definitions (this file's content)
+#   2. src/coreclr/vm/CMakeLists.txt — add dtrace_probes_win.cpp to VM_SOURCES_WKS
+#
+# ============================================================================
+# PART 1: Detection (add to src/coreclr/CMakeLists.txt, after gcinfo)
+# ============================================================================
+
+if(WIN32)
+    # Look for dtrace.exe in PATH or the standard install location
+    find_program(DTRACE_COMMAND dtrace
+        PATHS "C:/Program Files/DTrace"
+        DOC "Windows DTrace command-line tool"
+    )
+
+    if(DTRACE_COMMAND)
+        add_definitions(-DENABLE_DTRACE -DHAVE_DTRACE_COMMAND)
+        message(STATUS "DTrace/USDT probes enabled (Windows, dtrace: ${DTRACE_COMMAND})")
+
+        # ====================================================================
+        # PART 2: Header generation from dotnet.d
+        # ====================================================================
+        set(DTRACE_SOURCE_DIR "${CMAKE_SOURCE_DIR}/src/coreclr/dtrace")
+        set(DTRACE_BINARY_DIR "${CMAKE_BINARY_DIR}/src/coreclr/dtrace")
+        file(MAKE_DIRECTORY ${DTRACE_BINARY_DIR})
+
+        set(DOTNET_PROBES_GEN_H "${DTRACE_BINARY_DIR}/dotnet_probes_gen.h")
+
+        # Step 1: Run dtrace -h to generate the raw header
+        # Step 2: Post-process with build-windows.ps1 for MSVC compatibility
+        add_custom_command(
+            OUTPUT ${DOTNET_PROBES_GEN_H}
+            COMMAND ${DTRACE_COMMAND} -h
+                    -s "${DTRACE_SOURCE_DIR}/dotnet.d"
+                    -o "${DOTNET_PROBES_GEN_H}"
+            COMMAND powershell -ExecutionPolicy Bypass
+                    -File "${DTRACE_SOURCE_DIR}/build-windows.ps1"
+                    -OutputDir "${DTRACE_BINARY_DIR}"
+            DEPENDS "${DTRACE_SOURCE_DIR}/dotnet.d"
+                    "${DTRACE_SOURCE_DIR}/build-windows.ps1"
+            COMMENT "Generating Windows USDT probe header from dotnet.d"
+            VERBATIM
+        )
+
+        add_custom_target(dotnet_provider_header_win DEPENDS ${DOTNET_PROBES_GEN_H})
+
+        # Make the generated header findable via #include "dotnet_probes_gen.h"
+        include_directories(${DTRACE_BINARY_DIR})
+        # Also include the source dir for dotnet_probes.h / dotnet_probes_win.h
+        include_directories(${DTRACE_SOURCE_DIR})
+
+    else()
+        message(STATUS "DTrace/USDT probes disabled — dtrace.exe not found")
+    endif()
+endif()
+
+# ============================================================================
+# PART 3: Stub compilation (add to src/coreclr/vm/CMakeLists.txt)
+# ============================================================================
+#
+# The following block should be added to src/coreclr/vm/CMakeLists.txt
+# after the VM_SOURCES_WKS list is assembled:
+#
+#   # DTrace USDT probe stub functions (Windows — pid provider based)
+#   if(WIN32 AND DTRACE_COMMAND)
+#       list(APPEND VM_SOURCES_WKS
+#           ${CMAKE_SOURCE_DIR}/src/coreclr/dtrace/dotnet_probes_win.cpp
+#       )
+#       # Ensure coreclr.dll links against the stub compilation unit
+#       # and the custom header generation runs first
+#       add_dependencies(coreclr dotnet_provider_header_win)
+#   endif()
+#
+# On Linux (existing code):
+#   if(HAVE_SYS_SDT_H)
+#       list(APPEND VM_SOURCES_WKS dtrace_probes.cpp)
+#   endif()
+
+# ============================================================================
+# PART 4: Symbol export verification (optional, for CI)
+# ============================================================================
+#
+# After coreclr.dll is built, verify probe symbols are exported:
+#
+#   add_custom_command(TARGET coreclr POST_BUILD
+#       COMMAND dumpbin /exports $<TARGET_FILE:coreclr>
+#               | findstr "__dtrace_dotnet"
+#       COMMENT "Verifying DTrace probe symbols are exported from coreclr.dll"
+#       VERBATIM
+#   )

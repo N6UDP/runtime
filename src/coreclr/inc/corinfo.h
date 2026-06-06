@@ -479,6 +479,7 @@ enum CorInfoHelpFunc
     CORINFO_HELP_PROF_FCN_LEAVE,        // record the completion of current method (caller)
     CORINFO_HELP_PROF_FCN_TAILCALL,     // record the completion of current method through tailcall (caller)
 
+
     /* Miscellaneous */
 
     CORINFO_HELP_PINVOKE_CALLI,         // Indirect pinvoke call
@@ -589,6 +590,11 @@ enum CorInfoHelpFunc
     CORINFO_HELP_ALLOC_CONTINUATION,
     CORINFO_HELP_ALLOC_CONTINUATION_METHOD,
     CORINFO_HELP_ALLOC_CONTINUATION_CLASS,
+
+
+    /* DTrace USDT method probes */
+    CORINFO_HELP_DTRACE_METHOD_ENTER,   // USDT method-entry probe (gated by DOTNET_DTraceMethodProbes)
+    CORINFO_HELP_DTRACE_METHOD_RETURN,  // USDT method-return probe
 
     CORINFO_HELP_COUNT,
 };

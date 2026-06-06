@@ -28,6 +28,7 @@
 #include "corhost.h"
 #include "comdelegate.h"
 #include "finalizerthread.h"
+#include "../dtrace/dotnet_probes.h"
 #include "minipal/time.h"
 
 #ifdef FEATURE_COMINTEROP
@@ -1804,6 +1805,36 @@ bool SyncBlock::TryUpgradeThinLockToFullLock(OBJECTHANDLE lockHandle)
     // Don't release it.
     return true;
 }
+
+// ---------------------------------------------------------------------------
+// SHELVED: monitor contention probes need native QCall bridge
+//
+// .NET 10+ Lock.cs uses a fully managed contention slow path. Calling
+// NativeRuntimeEventSource.Log.ContentionStart unconditionally crashes during
+// early startup because EventSource isn't initialized yet. Needs a native
+// QCall bridge to fire probes from the managed code path safely.
+//
+// Original probe fire points preserved below for when the QCall bridge is
+// implemented.
+// ---------------------------------------------------------------------------
+
+// NOINLINE void SyncBlock_FireContentionStartProbe()
+// {
+//     LIMITED_METHOD_CONTRACT;
+//
+//     DOTNET_PROBE_MONITOR_CONTENDED_ENTER(
+//         (uint64_t)GetCurrentThreadId(), (char*)NULL, (uint64_t)0);
+// }
+//
+// NOINLINE void SyncBlock_FireContentionStopProbe(double durationNs)
+// {
+//     LIMITED_METHOD_CONTRACT;
+//
+//     DOTNET_PROBE_MONITOR_CONTENDED_EXIT(
+//         (uint64_t)GetCurrentThreadId(), (char*)NULL, (uint64_t)0,
+//         (uint64_t)durationNs);
+// }
+
 #endif // !DACCESS_COMPILE
 
 BOOL SyncBlock::TryGetLockInfo(DWORD *pThreadId, DWORD *pRecursionLevel)

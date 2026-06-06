@@ -2378,6 +2378,11 @@ enum __CorInfoHelpFunc {
 #define HELPERDEF(code, lpv, isDynamicHelper) { (PCODE)(lpv) },
 #endif // !_DEBUG
 
+#ifdef ENABLE_DTRACE
+EXTERN_C void STDCALL DotnetMethodEntryProbe(MethodDesc* pMD);
+EXTERN_C void STDCALL DotnetMethodReturnProbe(MethodDesc* pMD);
+#endif
+
 // static helpers - constant array
 const VMHELPDEF hlpFuncTable[CORINFO_HELP_COUNT] =
 {

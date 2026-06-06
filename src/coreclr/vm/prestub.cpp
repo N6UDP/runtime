@@ -21,6 +21,7 @@
 #include "eventtrace.h"
 #include "array.h"
 #include "ecall.h"
+#include "../dtrace/dotnet_probes.h"
 #include "virtualcallstub.h"
 #include "../debug/ee/debugger.h"
 
@@ -787,7 +788,11 @@ PCODE MethodDesc::JitCompileCodeLockedEventWrapper(PrepareCodeConfig* pConfig, J
 
     if (!ETW_TRACING_CATEGORY_ENABLED(MICROSOFT_WINDOWS_DOTNETRUNTIME_PROVIDER_DOTNET_Context,
         TRACE_LEVEL_VERBOSE,
-        CLR_JIT_KEYWORD))
+        CLR_JIT_KEYWORD)
+#ifdef ENABLE_DTRACE
+        && !DOTNET_METHOD_COMPILE_BEGIN_ENABLED()
+#endif
+    )
     {
         pCode = JitCompileCodeLocked(pConfig, pilHeader, pEntry, &sizeOfCode, &isInterpreterCode);
     }

@@ -24,6 +24,7 @@
 #include "eventtrace.h"
 #include "comutilnative.h"
 #include "finalizerthread.h"
+#include "../dtrace/dotnet_probes.h"
 #include "threadsuspend.h"
 #include "configuration.h"
 
@@ -2664,6 +2665,8 @@ void Thread::OnThreadTerminate(BOOL holdingLock)
             g_pDebugInterface->DetachThread(this);
         }
 #endif // DEBUGGING_SUPPORTED
+
+        DOTNET_PROBE_THREAD_STOP(GetThreadId(), GetOSThreadId(), (char*)NULL, (uint64_t)0, (uint64_t)0);
 
 #ifdef PROFILING_SUPPORTED
         // If a profiler is present, then notify the profiler of thread destroy

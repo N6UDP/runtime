@@ -3,6 +3,7 @@
 
 #include "common.h"
 #include "gctoclreventsink.h"
+#include "../dtrace/dotnet_probes.h"
 #include "eventtrace.h"
 
 GCToCLREventSink g_gcToClrEventSink;
@@ -74,6 +75,7 @@ void GCToCLREventSink::FireGCHeapStats_V2(
                           finalizationPromotedSize, finalizationPromotedCount, pinnedObjectCount,
                           sinkBlockCount, gcHandleCount, GetClrInstanceId(),
                           generationSize4, totalPromotedSize4);
+
 }
 
 void GCToCLREventSink::FireGCCreateSegment_V1(void* address, size_t size, uint32_t type)

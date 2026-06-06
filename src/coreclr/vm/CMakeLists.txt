@@ -391,6 +391,11 @@ set(VM_SOURCES_WKS
     ${VM_SOURCES_GDBJIT}
 )
 
+# DTrace USDT probe helper functions for method entry/exit
+if(HAVE_SYS_SDT_H)
+    list(APPEND VM_SOURCES_WKS dtrace_probes.cpp)
+endif()
+
 if (CLR_CMAKE_TARGET_UNIX AND NOT CLR_CMAKE_TARGET_ARCH_WASM)
     list(APPEND VM_SOURCES_WKS
         ${RUNTIME_DIR}/SignalSafeThreadMap.cpp

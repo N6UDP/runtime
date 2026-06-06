@@ -338,6 +338,15 @@ if (CLR_CMAKE_BUILD_TOOLS)
 endif(CLR_CMAKE_BUILD_TOOLS)
 add_subdirectory(gcinfo)
 
+# USDT DTrace probe support -- must come before add_subdirectory(jit) so
+# ENABLE_DTRACE propagates to the JIT compilation unit (libclrjit.so).
+include(CheckIncludeFile)
+check_include_file("sys/sdt.h" HAVE_SYS_SDT_H)
+if(HAVE_SYS_SDT_H)
+  add_definitions(-DENABLE_DTRACE -DHAVE_SYS_SDT_H)
+  message(STATUS "DTrace/USDT probes enabled (sys/sdt.h found)")
+endif()
+
 if (NOT CLR_CMAKE_TARGET_ARCH_WASM)
   add_subdirectory(jit)
 endif()

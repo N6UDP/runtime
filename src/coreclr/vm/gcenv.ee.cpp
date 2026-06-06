@@ -23,6 +23,7 @@
 #include "gctoclreventsink.h"
 #include "configuration.h"
 #include "genanalysis.h"
+#include "../dtrace/dotnet_probes.h"
 #include "eventpipeadapter.h"
 #include <minipal/memorybarrierprocesswide.h>
 
@@ -845,6 +846,8 @@ static fq_walk_fn g_FQWalkFn = &WalkFReachableObjects;
 
 void GCToEEInterface::DiagGCStart(int gen, bool isInduced)
 {
+    // USDT probe: fires unconditionally, outside all ETW/EventPipe guards
+    DOTNET_PROBE_GC_BEGIN((uint32_t)gen, (uint32_t)isInduced, 0);
 #ifdef GC_PROFILING
     DiagUpdateGenerationBounds();
     GarbageCollectionStartedCallback(gen, isInduced);
@@ -878,6 +881,20 @@ void GCToEEInterface::DiagUpdateGenerationBounds()
 
 void GCToEEInterface::DiagGCEnd(size_t index, int gen, int reason, bool fConcurrent)
 {
+    DOTNET_PROBE_GC_END((uint32_t)gen, 0);
+
+    // Fire gc_heap_summary probe unconditionally
+    {
+        IGCHeap *pHeap = GCHeapUtilities::GetGCHeap();
+        uint64_t g0 = (uint64_t)pHeap->GetLastGCGenerationSize(0);
+        uint64_t g1 = (uint64_t)pHeap->GetLastGCGenerationSize(1);
+        uint64_t g2 = (uint64_t)pHeap->GetLastGCGenerationSize(2);
+        uint64_t loh = (uint64_t)pHeap->GetLastGCGenerationSize(3);
+        uint64_t poh = (uint64_t)pHeap->GetLastGCGenerationSize(4);
+        uint64_t total = g0 + g1 + g2 + loh + poh;
+        DOTNET_PROBE_GC_HEAP_SUMMARY(total, 0, g0, g1, g2, loh, poh);
+    }
+
 #if defined(GC_PROFILING) || defined(PERFTRACING_DISABLE_THREADS)
     // We were only doing generation bounds and GC finish callback for non concurrent GCs so
     // I am keeping that behavior to not break profilers. But if BasicGC monitoring is enabled

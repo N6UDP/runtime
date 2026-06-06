@@ -14,6 +14,7 @@
 #include "threadsuspend.h"
 
 #include "finalizerthread.h"
+#include "../dtrace/dotnet_probes.h"
 #include "dbginterface.h"
 #include <minipal/memorybarrierprocesswide.h>
 #include <minipal/time.h>
@@ -5450,6 +5451,7 @@ void ThreadSuspend::RestartEE(BOOL bFinishedGC, BOOL SuspendSucceeded)
     }
 
     FireEtwGCRestartEEEnd_V1(GetClrInstanceId());
+    DOTNET_PROBE_GC_SUSPEND_END(0, 0); /* reason/generation not available at RestartEE */
 
 #ifdef TIME_SUSPEND
     g_SuspendStatistics.EndRestart();
@@ -5496,6 +5498,7 @@ void ThreadSuspend::SuspendEE(SUSPEND_REASON reason)
         (ULONG)GCHeapUtilities::GetGCHeap()->GetGcCount() : (ULONG)-1);
 
     FireEtwGCSuspendEEBegin_V1(Info.SuspendEE.Reason, Info.SuspendEE.GcCount, GetClrInstanceId());
+    DOTNET_PROBE_GC_SUSPEND_BEGIN(Info.SuspendEE.Reason, Info.SuspendEE.GcCount);
 
     LOG((LF_SYNC, INFO3, "Suspending the runtime for reason %d\n", reason));
 

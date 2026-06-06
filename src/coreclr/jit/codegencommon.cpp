@@ -7254,6 +7254,45 @@ void CodeGen::genReturn(GenTree* treeNode)
     }
 #endif // PROFILING_SUPPORTED
 
+#if defined(ENABLE_DTRACE) && defined(TARGET_AMD64)
+    // DTrace method-return probe (x64 only — ARM64 return probes deferred to Phase 3).
+    // Save/restore the return register around the probe helper call.
+    if (treeNode->OperIs(GT_RETURN, GT_SWIFT_ERROR_RET) &&
+        JitConfig.DTraceMethodProbes() != 0)
+    {
+        var_types retType = m_compiler->info.compRetType;
+        bool isFloatReturn = (retType == TYP_FLOAT || retType == TYP_DOUBLE);
+
+        if (isFloatReturn)
+        {
+            // Save XMM0 (float/double return value) to stack
+            inst_RV_IV(INS_sub, REG_SPBASE, 8, EA_PTRSIZE);
+            GetEmitter()->emitIns_AR_R(INS_movsd_simd, EA_8BYTE, REG_FLOATRET, REG_SPBASE, 0);
+        }
+        else
+        {
+            // Save RAX (integer return value)
+            GetEmitter()->emitIns_R(INS_push, EA_PTRSIZE, REG_INTRET);
+        }
+
+        instGen_Set_Reg_To_Imm(EA_HANDLE_CNS_RELOC, REG_ARG_0,
+                               (ssize_t)m_compiler->info.compMethodHnd);
+        genEmitHelperCall(CORINFO_HELP_DTRACE_METHOD_RETURN, 0, EA_UNKNOWN);
+
+        if (isFloatReturn)
+        {
+            // Restore XMM0 from stack
+            GetEmitter()->emitIns_R_AR(INS_movsd_simd, EA_8BYTE, REG_FLOATRET, REG_SPBASE, 0);
+            inst_RV_IV(INS_add, REG_SPBASE, 8, EA_PTRSIZE);
+        }
+        else
+        {
+            // Restore RAX
+            GetEmitter()->emitIns_R(INS_pop, EA_PTRSIZE, REG_INTRET);
+        }
+    }
+#endif // ENABLE_DTRACE && TARGET_AMD64
+
     if (treeNode->OperIs(GT_RETURN) && m_compiler->compIsAsync())
     {
         instGen_Set_Reg_To_Zero(EA_PTRSIZE, REG_ASYNC_CONTINUATION_RET);

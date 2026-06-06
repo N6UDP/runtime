@@ -910,6 +910,8 @@ RELEASE_CONFIG_INTEGER(JitWasmFunclets, "JitWasmFunclets", 1)
 // Allow to enregister locals with struct type.
 RELEASE_CONFIG_INTEGER(JitEnregStructLocals, "JitEnregStructLocals", 1)
 
+RELEASE_CONFIG_INTEGER(DTraceMethodProbes, "DTraceMethodProbes", 0) // Enable USDT method entry/exit probes
+
 #undef CONFIG_INTEGER
 #undef CONFIG_STRING
 #undef CONFIG_METHODSET

@@ -220,8 +220,57 @@ void CodeGen::genCodeForFunclet(FuncInfoDsc* funcInfo)
         JITDUMP("\n=============== Generating code for funclet\n");
     }
 
+    bool dtraceProbeEmitted = false;
     for (BasicBlock* const block : funcInfo->Blocks(m_compiler))
     {
+#ifdef ENABLE_DTRACE
+        // DTrace USDT method-entry probe: emit at the start of the method
+        // body (first basic block of root funclet), not in the prolog.
+        // Save and restore all caller-saved registers around the probe
+        // call because the register allocator doesn't know about it.
+        if (!dtraceProbeEmitted && funcInfo->funKind == FUNC_ROOT &&
+            JitConfig.DTraceMethodProbes() != 0 && !m_compiler->opts.IsOSR())
+        {
+#ifdef TARGET_AMD64
+            // Save all caller-saved registers (SysV ABI) plus RBX
+            // (callee-saved) which we use to hold the pre-alignment RSP.
+            GetEmitter()->emitIns_R(INS_push, EA_PTRSIZE, REG_RAX);
+            GetEmitter()->emitIns_R(INS_push, EA_PTRSIZE, REG_RCX);
+            GetEmitter()->emitIns_R(INS_push, EA_PTRSIZE, REG_RDX);
+            GetEmitter()->emitIns_R(INS_push, EA_PTRSIZE, REG_RSI);
+            GetEmitter()->emitIns_R(INS_push, EA_PTRSIZE, REG_RDI);
+            GetEmitter()->emitIns_R(INS_push, EA_PTRSIZE, REG_R8);
+            GetEmitter()->emitIns_R(INS_push, EA_PTRSIZE, REG_R9);
+            GetEmitter()->emitIns_R(INS_push, EA_PTRSIZE, REG_R10);
+            GetEmitter()->emitIns_R(INS_push, EA_PTRSIZE, REG_R11);
+            GetEmitter()->emitIns_R(INS_push, EA_PTRSIZE, REG_RBX);
+            // 10 pushes = 80 bytes. RSP parity depends on the method's
+            // frame layout, so force 16-byte alignment via AND.  We
+            // stash the unaligned RSP in RBX (callee-saved, survives
+            // the helper call) so we can restore it afterwards.
+            GetEmitter()->emitIns_Mov(INS_mov, EA_PTRSIZE, REG_RBX, REG_SPBASE, /* canSkip */ false);
+            inst_RV_IV(INS_and, REG_SPBASE, -16, EA_PTRSIZE);
+
+            instGen_Set_Reg_To_Imm(EA_HANDLE_CNS_RELOC, REG_ARG_0,
+                                   (ssize_t)m_compiler->info.compMethodHnd);
+            genEmitHelperCall(CORINFO_HELP_DTRACE_METHOD_ENTER, 0, EA_UNKNOWN);
+
+            // Restore RSP from the callee-saved RBX, then pop all regs.
+            GetEmitter()->emitIns_Mov(INS_mov, EA_PTRSIZE, REG_SPBASE, REG_RBX, /* canSkip */ false);
+            GetEmitter()->emitIns_R(INS_pop, EA_PTRSIZE, REG_RBX);
+            GetEmitter()->emitIns_R(INS_pop, EA_PTRSIZE, REG_R11);
+            GetEmitter()->emitIns_R(INS_pop, EA_PTRSIZE, REG_R10);
+            GetEmitter()->emitIns_R(INS_pop, EA_PTRSIZE, REG_R9);
+            GetEmitter()->emitIns_R(INS_pop, EA_PTRSIZE, REG_R8);
+            GetEmitter()->emitIns_R(INS_pop, EA_PTRSIZE, REG_RDI);
+            GetEmitter()->emitIns_R(INS_pop, EA_PTRSIZE, REG_RSI);
+            GetEmitter()->emitIns_R(INS_pop, EA_PTRSIZE, REG_RDX);
+            GetEmitter()->emitIns_R(INS_pop, EA_PTRSIZE, REG_RCX);
+            GetEmitter()->emitIns_R(INS_pop, EA_PTRSIZE, REG_RAX);
+#endif // TARGET_AMD64
+            dtraceProbeEmitted = true;
+        }
+#endif // ENABLE_DTRACE
         genCodeForBlock(block);
     }
 }
