@@ -393,7 +393,7 @@ set(VM_SOURCES_WKS
 
 # DTrace USDT probe helper functions for method entry/exit
 if(HAVE_SYS_SDT_H)
-    list(APPEND VM_SOURCES_WKS dtrace_probes.cpp)
+    list(APPEND VM_SOURCES_WKS ${CMAKE_CURRENT_SOURCE_DIR}/../dtrace/dtrace_probes.cpp)
 endif()
 
 if (CLR_CMAKE_TARGET_UNIX AND NOT CLR_CMAKE_TARGET_ARCH_WASM)
